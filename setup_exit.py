@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""在 GA runner 上搭住宅 socks 出口：拉订阅 -> sing-box -> 逐节点探测 -> 选出能出 Watch Ads 的端口。
+
+输出：把可用端口写到 stdout（单行整数），并把出口 IP 信息写到 exit_info.json。
+GA runner 是机房 IP，广告页只出「Wait」不出「Watch Ads」⇒ 必须经住宅节点。
+"""
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+SUB_URL = os.environ.get("SUB_URL", "").strip()
+SING_URL = os.environ.get("SING_URL", "").strip()
+BASE_PORT = int(os.environ.get("BASE_PORT", "10801"))
+LANDING = "https://link-center.net/412485/YyxSS0E9y03a"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36")
+
+
+def log(*a):
+    print("[setup]", time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def sh(cmd, **kw):
+    return subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, **kw)
+
+
+def fetch(url, ua="v2rayN/6.0", timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": ua})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def install_singbox():
+    if sh(["which", "sing-box"]).returncode == 0:
+        return
+    if not SING_URL:
+        log("SING_URL missing")
+        sys.exit(1)
+    log("downloading sing-box")
+    p = os.path.join(os.path.expanduser("~"), "sing-box.tgz")
+    data = fetch(SING_URL, ua="Mozilla/5.0", timeout=180)
+    open(p, "wb").write(data)
+    sh(["tar", "-xzf", p, "-C", os.path.expanduser("~")])
+    for cand in os.listdir(os.path.expanduser("~")):
+        if cand.startswith("sing-box-") and os.path.isdir(os.path.join(os.path.expanduser("~"), cand)):
+            src = os.path.join(os.path.expanduser("~"), cand, "sing-box")
+            dst = os.path.join(os.path.expanduser("~"), "sing-box")
+            os.replace(src, dst)
+            os.chmod(dst, 0o755)
+    if sh(["which", "sing-box"]).returncode != 0:
+        found = sh(["find", os.path.expanduser("~"), "-name", "sing-box", "-type", "f"]).stdout.strip().splitlines()
+        if found:
+            os.replace(found[0], os.path.join(os.path.expanduser("~"), "sing-box"))
+            os.chmod(os.path.join(os.path.expanduser("~"), "sing-box"), 0o755)
+    log("sing-box:", sh(["sing-box", "version"]).stdout.strip()[:80])
+
+
+def build_config():
+    raw = fetch(SUB_URL).decode().strip()
+    try:
+        txt = base64.b64decode(raw).decode(errors="replace")
+    except Exception:
+        txt = raw
+    lines = [l.strip() for l in txt.splitlines() if "://" in l]
+    if not lines:
+        log("no nodes in subscription")
+        sys.exit(1)
+    inb, outb, rules, names = [], [], [], []
+    for i, l in enumerate(lines):
+        body = l.split("://", 1)[1]
+        u, rest = body.split("@", 1)
+        hp = rest.split("?", 1)[0].split("#")[0]
+        host, port = hp.rsplit(":", 1)
+        name = re.sub(r"^.*#", "", l)
+        names.append(name)
+        inb.append({"type": "socks", "tag": f"in{i}", "listen": "127.0.0.1",
+                    "listen_port": BASE_PORT + i})
+        outb.append({"type": "vless", "tag": f"n{i}", "server": host,
+                     "server_port": int(port), "uuid": u, "packet_encoding": "xudp"})
+        rules.append({"inbound": [f"in{i}"], "outbound": f"n{i}"})
+    outb.append({"type": "direct", "tag": "direct"})
+    cfg = {"log": {"level": "warn"}, "inbounds": inb, "outbounds": outb,
+           "route": {"rules": rules}}
+    json.dump(cfg, open("sb.json", "w"), indent=1)
+    log("nodes:", names)
+    return names
+
+
+def exit_ip(port):
+    import requests
+    s = requests.Session()
+    s.proxies = {"http": f"socks5h://127.0.0.1:{port}", "https": f"socks5h://127.0.0.1:{port}"}
+    try:
+        return s.get("https://api.ipify.org", timeout=20).text.strip()
+    except Exception:
+        return ""
+
+
+def probe_watch_ads(port):
+    """返回 (watch_ads: bool, cooldown_secs: int, exit_ip: str)。"""
+    import requests
+    from playwright.sync_api import sync_playwright
+    ip = ""
+    try:
+        ss = requests.Session()
+        ss.proxies = {"http": f"socks5h://127.0.0.1:{port}", "https": f"socks5h://127.0.0.1:{port}"}
+        ip = ss.get("https://api.ipify.org", timeout=20).text.strip()
+    except Exception:
+        ip = ""
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch(headless=True, args=["--no-sandbox"])
+            ctx = b.new_context(proxy={"server": f"socks5://127.0.0.1:{port}"}, user_agent=UA)
+            pg = ctx.new_page()
+            pg.goto(LANDING, wait_until="domcontentloaded", timeout=45000)
+            pg.wait_for_timeout(4000)
+            for sel in ("text=Get access", "text=Get Access"):
+                try:
+                    if pg.locator(sel).count() > 0:
+                        pg.locator(sel).first.click()
+                        break
+                except Exception:
+                    pass
+            pg.wait_for_timeout(6000)
+            t = pg.evaluate("document.body.innerText")
+            b.close()
+            cd = 0
+            m = re.search(r"Wait\s*(\d+):(\d+)", t)
+            if m:
+                cd = int(m.group(1)) * 60 + int(m.group(2))
+            return ("Watch Ads" in t, cd, ip)
+    except Exception as e:
+        log("probe err", str(e)[:120])
+        return (False, -1, ip)
+
+
+def main():
+    install_singbox()
+    names = build_config()
+    proc = subprocess.Popen(["sing-box", "run", "-c", "sb.json"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(6)
+        results = []
+        for i, name in enumerate(names):
+            port = BASE_PORT + i
+            watch, cd, ip = probe_watch_ads(port)
+            log(f"port {port} {name}: exit={ip or '?'} watch_ads={watch} cooldown={cd}s")
+            results.append({"port": port, "name": name, "ip": ip,
+                            "watch_ads": watch, "cooldown": cd})
+        json.dump(results, open("exit_probe.json", "w"), indent=1)
+
+        # 优先选「现在就能刷」的出口；没有就选冷却最短的（farm.py 会等冷却）
+        ready = [r for r in results if r["watch_ads"] and r["ip"]]
+        if ready:
+            chosen = ready
+        else:
+            cand = [r for r in results if r["ip"] and r["cooldown"] >= 0]
+            if not cand:
+                log("no usable exit")
+                sys.exit(2)
+            cand.sort(key=lambda r: r["cooldown"] if r["cooldown"] > 0 else 99999)
+            chosen = cand[:2]
+        log("chosen:", [(c["port"], c["name"], c["ip"]) for c in chosen])
+        json.dump({"ports": [c["port"] for c in chosen],
+                   "exits": [{"port": c["port"], "name": c["name"], "ip": c["ip"],
+                              "cooldown": c["cooldown"]} for c in chosen]},
+                  open("exit_info.json", "w"), indent=1)
+        print(",".join(str(c["port"]) for c in chosen))
+    finally:
+        proc.terminate()
+
+
+if __name__ == "__main__":
+    main()

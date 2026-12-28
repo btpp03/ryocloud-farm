@@ -1,0 +1,49 @@
+name: ryo-farm
+
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [ryo-farm]
+  schedule:
+    - cron: "7 */3 * * *"   # 备份腿；主触发腿是 cron-job.org（每 15 分钟，覆盖 ~45-60min 广告位冷却）
+
+concurrency:
+  group: ryo-farm
+  cancel-in-progress: false
+
+jobs:
+  farm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install requests playwright
+          python3 -m playwright install --with-deps chromium
+
+      - name: Probe residential exits
+        id: exit
+        env:
+          SUB_URL: ${{ secrets.RYO_SUB_URL }}
+          SING_URL: ${{ secrets.RYO_SING_URL }}
+        run: |
+          set -e
+          PORTS=$(python3 setup_exit.py | tail -1)
+          echo "ports=$PORTS" >> "$GITHUB_OUTPUT"
+          cat exit_info.json
+
+      - name: Farm (claim until remaining=0)
+        env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          SING_PORTS: ${{ steps.exit.outputs.ports }}
+        run: python3 farm.py
+
+      - name: Summary
+        run: echo "ryo-farm finished"
