@@ -220,12 +220,16 @@ def main():
         log("missing DISCORD_TOKEN")
         sys.exit(1)
 
+    # 不同出口 IP 的冷却互不干扰 ⇒ 并行刷，才能在一次 run 内拿到多次
+    from concurrent.futures import ThreadPoolExecutor
     total = 0
-    for port in PORTS:
-        try:
-            total += farm_one(port)
-        except Exception as e:
-            log(f"[port {port}] fatal:", str(e)[:300])
+    with ThreadPoolExecutor(max_workers=min(4, max(1, len(PORTS)))) as ex:
+        futs = {ex.submit(farm_one, port): port for port in PORTS}
+        for f in futs:
+            try:
+                total += f.result()
+            except Exception as e:
+                log(f"[port {futs[f]}] fatal:", str(e)[:300])
     log(f"ALL DONE: +{total} this run")
 
 

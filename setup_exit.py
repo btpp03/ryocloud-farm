@@ -184,17 +184,27 @@ def main():
         json.dump(results, open("exit_probe.json", "w"), indent=1)
 
         # 优先选「现在就能刷」的出口；没有就选冷却最短的（farm.py 会等冷却，但有上限）
-        ready = [r for r in results if r["watch_ads"]]
+        # 冷却是按「出口 IP」计的：同一个 IP 的多个端口共享冷却。
+        # ⇒ 按 IP 分组，每组只取冷却最短的那个端口，组间冷却互不干扰 ⇒ 可并行刷多次。
+        by_ip = {}
+        for r in results:
+            key = r["ip"] or f"port{r['port']}"
+            cur = by_ip.get(key)
+            if cur is None or (r["cooldown"] >= 0 and cur["cooldown"] > r["cooldown"]):
+                by_ip[key] = r
+        groups = list(by_ip.values())
+        ready = [r for r in groups if r["watch_ads"]]
         if ready:
-            chosen = ready[:3]
+            chosen = ready[:4]
         else:
-            # 全部在冷却：选冷却最短的（等得少），farm.py 会等冷却结束再刷
-            cand = [r for r in results if r["cooldown"] > 0]
+            # 全部在冷却：选冷却最短的几个（不同 IP），farm.py 会等冷却结束再刷
+            cand = [r for r in groups if r["cooldown"] > 0]
             if not cand:
                 log("no usable exit (no watch_ads, no cooldown)")
                 sys.exit(2)
             cand.sort(key=lambda r: r["cooldown"])
-            chosen = cand[:1]
+            chosen = cand[:3]
+        log("distinct exit IPs:", len(groups))
         log("chosen:", [(c["port"], c["name"], c["ip"], c["cooldown"]) for c in chosen])
         info = {"ports": [c["port"] for c in chosen],
                 "exits": [{"port": c["port"], "name": c["name"], "ip": c["ip"],
