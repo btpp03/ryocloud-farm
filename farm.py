@@ -21,6 +21,7 @@ BASE = "https://reward.ryocloud.asia"
 LANDING = "https://link-center.net/412485/YyxSS0E9y03a"
 ACCESS = "https://linkvertise.com/access/412485/YyxSS0E9y03a"
 PORTS = [int(x) for x in os.environ.get("SING_PORTS", os.environ.get("SING_PORT", "10801")).split(",") if x.strip()]
+WAIT_MAX = int(os.environ.get("WAIT_MAX", "2400"))  # 单个出口最多等 40 分钟冷却
 PORT = PORTS[0]
 
 
@@ -126,12 +127,12 @@ def farm_one(port):
                     m = re.search(r"Wait\s*(\d+):(\d+)", t)
                     if m:
                         secs = int(m.group(1)) * 60 + int(m.group(2))
-                        # 冷却最长等 55 分钟，超出则放弃该出口（换下一个端口）
-                        if secs > 55 * 60:
-                            log(f"[port {port}] cooldown {secs}s too long, skip this exit")
+                        # 冷却按出口 IP 计时；等它结束（上限 WAIT_MAX 秒，超出就放弃该出口）
+                        if secs > WAIT_MAX:
+                            log(f"[port {port}] cooldown {secs}s > WAIT_MAX {WAIT_MAX}s, skip this exit")
                             break
                         log(f"[port {port}] cooldown {m.group(0)}, wait {secs}s")
-                        pg.wait_for_timeout(min(secs + 20, 60) * 1000)
+                        pg.wait_for_timeout((secs + 15) * 1000)
                         continue
                     log(f"[port {port}] attempt {attempt} poll {i}: no Watch Ads; wait 60s")
                     pg.wait_for_timeout(60000)

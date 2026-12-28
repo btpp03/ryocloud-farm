@@ -110,10 +110,15 @@ def exit_ip(port):
     import requests
     s = requests.Session()
     s.proxies = {"http": f"socks5h://127.0.0.1:{port}", "https": f"socks5h://127.0.0.1:{port}"}
-    try:
-        return s.get("https://api.ipify.org", timeout=20).text.strip()
-    except Exception:
-        return ""
+    for url in ("https://api.ipify.org", "https://ifconfig.me/ip",
+                "https://icanhazip.com", "https://ipinfo.io/ip"):
+        try:
+            ip = s.get(url, timeout=15).text.strip()
+            if re.match(r"^[0-9a-fA-F:.]+$", ip):
+                return ip
+        except Exception:
+            continue
+    return ""
 
 
 def probe_watch_ads(port):
@@ -161,25 +166,31 @@ def main():
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(6)
-        results = []
-        for i, name in enumerate(names):
+        from concurrent.futures import ThreadPoolExecutor
+        def one(i_name):
+            i, name = i_name
             port = BASE_PORT + i
             watch, cd, ip = probe_watch_ads(port)
             log(f"port {port} {name}: exit={ip or '?'} watch_ads={watch} cooldown={cd}s")
-            results.append({"port": port, "name": name, "ip": ip,
-                            "watch_ads": watch, "cooldown": cd})
+            return {"port": port, "name": name, "ip": ip,
+                    "watch_ads": watch, "cooldown": cd}
+        results = []
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for r in ex.map(one, list(enumerate(names))):
+                results.append(r)
         json.dump(results, open("exit_probe.json", "w"), indent=1)
 
         # 优先选「现在就能刷」的出口；没有就选冷却最短的（farm.py 会等冷却，但有上限）
-        ready = [r for r in results if r["watch_ads"] and r["ip"]]
+        ready = [r for r in results if r["watch_ads"]]
         if ready:
-            chosen = ready
+            chosen = ready[:3]
         else:
-            cand = [r for r in results if r["ip"] and r["cooldown"] >= 0]
+            # 全部在冷却：选冷却最短的两个，farm.py 会等到冷却结束再刷
+            cand = [r for r in results if r["cooldown"] > 0]
             if not cand:
-                log("no usable exit")
+                log("no usable exit (no watch_ads, no cooldown)")
                 sys.exit(2)
-            cand.sort(key=lambda r: r["cooldown"] if r["cooldown"] > 0 else 99999)
+            cand.sort(key=lambda r: r["cooldown"])
             chosen = cand[:2]
         log("chosen:", [(c["port"], c["name"], c["ip"], c["cooldown"]) for c in chosen])
         info = {"ports": [c["port"] for c in chosen],
