@@ -162,10 +162,13 @@ def probe_watch_ads(port):
 def main():
     install_singbox()
     names = build_config()
-    proc = subprocess.Popen([os.path.join(os.path.expanduser("~"), "bin", "sing-box"), "run", "-c", "sb.json"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # sing-box 必须跨 workflow 步骤存活 ⇒ 独立进程组 + 不随本脚本退出而杀
+    proc = subprocess.Popen(
+        [os.path.join(os.path.expanduser("~"), "bin", "sing-box"), "run", "-c", "sb.json"],
+        stdout=open("sing-box.log", "w"), stderr=subprocess.STDOUT,
+        start_new_session=True)
     try:
-        time.sleep(6)
+        time.sleep(8)
         from concurrent.futures import ThreadPoolExecutor
         def one(i_name):
             i, name = i_name
@@ -201,7 +204,8 @@ def main():
         open("chosen_ports.txt", "w").write(",".join(str(c["port"]) for c in chosen))
         print(",".join(str(c["port"]) for c in chosen))
     finally:
-        proc.terminate()
+        # 故意不杀 sing-box：farm 步骤要用同一个 socks 出口
+        log("sing-box left running, pid", proc.pid)
 
 
 if __name__ == "__main__":

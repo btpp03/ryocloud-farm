@@ -38,6 +38,9 @@ jobs:
           python3 setup_exit.py
           echo "ports=$(cat chosen_ports.txt)" >> "$GITHUB_OUTPUT"
           cat exit_info.json
+          echo "--- sing-box alive check ---"
+          pgrep -af sing-box || { echo "sing-box not running"; exit 1; }
+          curl -s -m 20 --proxy "socks5h://127.0.0.1:$(cat chosen_ports.txt | cut -d, -f1)" https://api.ipify.org; echo
 
       - name: Farm (claim until remaining=0)
         env:
