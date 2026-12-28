@@ -36,28 +36,43 @@ def fetch(url, ua="v2rayN/6.0", timeout=30):
 
 
 def install_singbox():
-    if sh(["which", "sing-box"]).returncode == 0:
+    """下载 sing-box 并放到 ~/bin（PATH 前置）。"""
+    home = os.path.expanduser("~")
+    bindir = os.path.join(home, "bin")
+    os.makedirs(bindir, exist_ok=True)
+    target = os.path.join(bindir, "sing-box")
+    if os.path.exists(target):
+        os.chmod(target, 0o755)
+        os.environ["PATH"] = bindir + os.pathsep + os.environ.get("PATH", "")
+        log("sing-box already at", target)
         return
     if not SING_URL:
         log("SING_URL missing")
         sys.exit(1)
-    log("downloading sing-box")
-    p = os.path.join(os.path.expanduser("~"), "sing-box.tgz")
-    data = fetch(SING_URL, ua="Mozilla/5.0", timeout=180)
-    open(p, "wb").write(data)
-    sh(["tar", "-xzf", p, "-C", os.path.expanduser("~")])
-    for cand in os.listdir(os.path.expanduser("~")):
-        if cand.startswith("sing-box-") and os.path.isdir(os.path.join(os.path.expanduser("~"), cand)):
-            src = os.path.join(os.path.expanduser("~"), cand, "sing-box")
-            dst = os.path.join(os.path.expanduser("~"), "sing-box")
-            os.replace(src, dst)
-            os.chmod(dst, 0o755)
-    if sh(["which", "sing-box"]).returncode != 0:
-        found = sh(["find", os.path.expanduser("~"), "-name", "sing-box", "-type", "f"]).stdout.strip().splitlines()
-        if found:
-            os.replace(found[0], os.path.join(os.path.expanduser("~"), "sing-box"))
-            os.chmod(os.path.join(os.path.expanduser("~"), "sing-box"), 0o755)
-    log("sing-box:", sh(["sing-box", "version"]).stdout.strip()[:80])
+    log("downloading sing-box from", SING_URL.rsplit("/", 1)[-1])
+    tgz = os.path.join(home, "sing-box.tgz")
+    data = fetch(SING_URL, ua="Mozilla/5.0", timeout=240)
+    open(tgz, "wb").write(data)
+    log("downloaded", len(data), "bytes")
+    ex = os.path.join(home, "sbx")
+    os.makedirs(ex, exist_ok=True)
+    r = sh(["tar", "-xzf", tgz, "-C", ex])
+    if r.returncode != 0:
+        log("tar failed:", r.stderr[:200])
+        sys.exit(1)
+    found = []
+    for root, dirs, files in os.walk(ex):
+        for f in files:
+            if f == "sing-box":
+                found.append(os.path.join(root, f))
+    if not found:
+        log("sing-box binary not found in tarball")
+        sys.exit(1)
+    os.replace(found[0], target)
+    os.chmod(target, 0o755)
+    os.environ["PATH"] = bindir + os.pathsep + os.environ.get("PATH", "")
+    v = sh([target, "version"]).stdout.strip()
+    log("installed:", target, "|", v[:90])
 
 
 def build_config():
@@ -142,7 +157,7 @@ def probe_watch_ads(port):
 def main():
     install_singbox()
     names = build_config()
-    proc = subprocess.Popen(["sing-box", "run", "-c", "sb.json"],
+    proc = subprocess.Popen([os.path.join(os.path.expanduser("~"), "bin", "sing-box"), "run", "-c", "sb.json"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(6)
