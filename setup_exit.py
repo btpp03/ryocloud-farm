@@ -22,7 +22,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 
 def log(*a):
-    print("[setup]", time.strftime("%H:%M:%S"), *a, flush=True)
+    print("[setup]", time.strftime("%H:%M:%S"), *a, file=sys.stderr, flush=True)
 
 
 def sh(cmd, **kw):
@@ -170,7 +170,7 @@ def main():
                             "watch_ads": watch, "cooldown": cd})
         json.dump(results, open("exit_probe.json", "w"), indent=1)
 
-        # 优先选「现在就能刷」的出口；没有就选冷却最短的（farm.py 会等冷却）
+        # 优先选「现在就能刷」的出口；没有就选冷却最短的（farm.py 会等冷却，但有上限）
         ready = [r for r in results if r["watch_ads"] and r["ip"]]
         if ready:
             chosen = ready
@@ -181,15 +181,24 @@ def main():
                 sys.exit(2)
             cand.sort(key=lambda r: r["cooldown"] if r["cooldown"] > 0 else 99999)
             chosen = cand[:2]
-        log("chosen:", [(c["port"], c["name"], c["ip"]) for c in chosen])
-        json.dump({"ports": [c["port"] for c in chosen],
-                   "exits": [{"port": c["port"], "name": c["name"], "ip": c["ip"],
-                              "cooldown": c["cooldown"]} for c in chosen]},
-                  open("exit_info.json", "w"), indent=1)
+        log("chosen:", [(c["port"], c["name"], c["ip"], c["cooldown"]) for c in chosen])
+        info = {"ports": [c["port"] for c in chosen],
+                "exits": [{"port": c["port"], "name": c["name"], "ip": c["ip"],
+                           "cooldown": c["cooldown"], "watch_ads": c["watch_ads"]}
+                          for c in chosen]}
+        json.dump(info, open("exit_info.json", "w"), indent=1)
+        open("chosen_ports.txt", "w").write(",".join(str(c["port"]) for c in chosen))
         print(",".join(str(c["port"]) for c in chosen))
     finally:
         proc.terminate()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        sys.exit(3)

@@ -94,7 +94,7 @@ def farm_one(port):
 
     done = 0
     with sync_playwright() as p:
-        launch_kw = {"headless": False,
+        launch_kw = {"headless": os.environ.get("HEADLESS", "0") == "1",
                      "proxy": {"server": f"socks5://127.0.0.1:{port}"},
                      "args": ["--no-sandbox", "--disable-blink-features=AutomationControlled"]}
         exe = os.environ.get("CHROME_PATH", "").strip()

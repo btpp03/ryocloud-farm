@@ -14,7 +14,7 @@ concurrency:
 jobs:
   farm:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -35,15 +35,15 @@ jobs:
           SING_URL: ${{ secrets.RYO_SING_URL }}
         run: |
           set -e
-          PORTS=$(python3 setup_exit.py | tail -1)
-          echo "ports=$PORTS" >> "$GITHUB_OUTPUT"
+          python3 setup_exit.py
+          echo "ports=$(cat chosen_ports.txt)" >> "$GITHUB_OUTPUT"
           cat exit_info.json
 
       - name: Farm (claim until remaining=0)
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
           SING_PORTS: ${{ steps.exit.outputs.ports }}
-        run: python3 farm.py
+        run: xvfb-run -a --server-args="-screen 0 1280x900x24" python3 farm.py
 
       - name: Summary
         run: echo "ryo-farm finished"
