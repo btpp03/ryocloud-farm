@@ -185,13 +185,13 @@ def main():
         if ready:
             chosen = ready[:3]
         else:
-            # 全部在冷却：选冷却最短的两个，farm.py 会等到冷却结束再刷
+            # 全部在冷却：选冷却最短的（等得少），farm.py 会等冷却结束再刷
             cand = [r for r in results if r["cooldown"] > 0]
             if not cand:
                 log("no usable exit (no watch_ads, no cooldown)")
                 sys.exit(2)
             cand.sort(key=lambda r: r["cooldown"])
-            chosen = cand[:2]
+            chosen = cand[:1]
         log("chosen:", [(c["port"], c["name"], c["ip"], c["cooldown"]) for c in chosen])
         info = {"ports": [c["port"] for c in chosen],
                 "exits": [{"port": c["port"], "name": c["name"], "ip": c["ip"],
