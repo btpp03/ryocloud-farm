@@ -1,0 +1,21 @@
+name: ryo-debug
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test entry reachability
+        run: |
+          echo "=== TCP connect to vless entry ==="
+          for p in 38632 45093 45111 25190 30335 32752 59021 42487; do
+            timeout 6 bash -c "cat < /dev/null > /dev/tcp/15.134.140.91/$p" 2>/dev/null && echo "port $p OPEN" || echo "port $p CLOSED/timeout"
+          done
+          echo "=== HTTP sub ==="
+          curl -s -m 20 -A v2rayN/6.0 "http://15.134.140.91:8899/qYk3kXMbZM/sub?token=fb3b82821f9ce2b58efa0d8142d851c2e1f553e4" | head -3
+          echo "=== exit via node 30335 (socks) ==="
+          curl -s -m 20 --proxy socks5h://127.0.0.1:10801 https://api.ipify.org || echo "(no socks running yet)"
+          echo "=== plain exit ==="
+          curl -s -m 20 https://api.ipify.org; echo
